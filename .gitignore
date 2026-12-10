@@ -5,3 +5,8 @@ dist
 Msal2App
 app/**/*
 !app/App.tsx
+
+# macOS / Xcode user state
+.DS_Store
+xcuserdata/
+*.xcuserstate

@@ -40,7 +40,7 @@ A React Native wrapper around Microsoft Authentication Library (MSAL) for iOS an
 ## Prerequisites
 
 - React Native >= 0.70
-- iOS >= 12.0
+- iOS >= 14.0 with CocoaPods, iOS >= 16.0 with Swift Package Manager (both follow MSAL's own minimums)
 - Android minSdkVersion >= 21
 - An app registered in the [Azure Portal](https://portal.azure.com/#blade/Microsoft_AAD_RegisteredApps/ApplicationsListBlade)
 
@@ -55,6 +55,10 @@ npm install react-native-msal2
 ```bash
 cd ios && pod install
 ```
+
+#### Swift Package Manager
+
+The package ships a `Package.swift`, so apps that build with React Native's SwiftPM autolinking (React Native >= 0.87) link it automatically, and MSAL is resolved as a Swift package (pinned to the same version as the podspec). There is nothing to install by hand. The `AppDelegate` setup below is the same.
 
 ### Android
 

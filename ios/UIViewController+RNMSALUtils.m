@@ -47,9 +47,26 @@
 
 +(UIViewController*) currentViewController {
 
-    // Find best view controller
-    UIViewController* viewController = [UIApplication sharedApplication].keyWindow.rootViewController;
-    return [UIViewController findBestViewController:viewController];
+    // `UIApplication.keyWindow` is deprecated and unreliable with multiple scenes,
+    // so look for the key window of a foreground scene instead.
+    UIWindow *window = nil;
+    for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]] || scene.activationState != UISceneActivationStateForegroundActive) {
+            continue;
+        }
+        UIWindowScene *windowScene = (UIWindowScene *)scene;
+        for (UIWindow *candidate in windowScene.windows) {
+            if (candidate.isKeyWindow) {
+                window = candidate;
+                break;
+            }
+        }
+        window = window ?: windowScene.windows.firstObject;
+        if (window) {
+            break;
+        }
+    }
+    return [UIViewController findBestViewController:window.rootViewController];
 
 }
 
