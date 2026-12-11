@@ -145,6 +145,14 @@ keytool -exportcert -alias androiddebugkey -keystore ~/.android/debug.keystore |
 
 Default debug keystore password is `android`.
 
+#### Activity launch mode
+
+Keep React Native's default `android:launchMode="singleTask"` on your `MainActivity` — changing it can break deep-link and relaunch handling, and it does not need changing for MSAL.
+
+One side effect to be aware of: if the user taps your app's launcher icon while an interactive sign-in is open, Android brings your app's task to the front and delivers the intent to the existing `MainActivity` (`onNewIntent`). With a Custom Tab (the default when MSAL finds a Custom Tabs-capable browser), the tab lives in the browser's task and is preserved — returning via Recents resumes sign-in where it left off. With the `WEBVIEW` authorization agent (`androidConfigOptions.authorization_user_agent`), MSAL's webview activity sits in your app's task above `MainActivity` and is cleared when the task is reset, which cancels the sign-in. Prefer `DEFAULT` or `BROWSER` if this matters to your app.
+
+This is platform behaviour, not something the wrapper can intercept (the same report exists upstream: [microsoft-authentication-library-for-android#2582](https://github.com/AzureAD/microsoft-authentication-library-for-android/issues/2582)). If your product cannot tolerate the app coming to the front mid-sign-in, the only mitigation is app-side: in `MainActivity.onNewIntent`, detect a launcher intent (`Intent.ACTION_MAIN` + `CATEGORY_LAUNCHER`) and call `moveTaskToBack(true)` — but only while you know an interactive sign-in is actually in progress in your own native code, otherwise normal launcher taps would bounce the user straight back out.
+
 ## Usage
 
 ### Configuration
@@ -416,6 +424,7 @@ const result = await pca.acquireToken({
 - **iOS redirect issues** — Verify your URL scheme in `Info.plist` matches the redirect URI registered in Azure Portal, and that `AppDelegate` handles the MSAL response.
 - **Android signature hash mismatch** — Regenerate your signature hash and ensure it matches the redirect URI in Azure Portal. Debug and release builds use different keystores.
 - **B2C authority not recognized** — Make sure the authority URL follows the pattern `https://<tenant>.b2clogin.com/tfp/<tenant>.onmicrosoft.com/<policy>` and is included in `knownAuthorities`.
+- **Sign-in tab disappears when the app icon is tapped during login (Android)** — See [Activity launch mode](#activity-launch-mode). With Custom Tabs the sign-in resumes via Recents; avoid the `WEBVIEW` authorization agent if this affects your users.
 - **Silent token acquisition fails** — The refresh token may have expired. Fall back to `acquireToken` (interactive) and catch the error from `acquireTokenSilent`.
 
 ## Development
