@@ -30,7 +30,6 @@ let package = Package(
                 .product(name: "MSAL", package: "microsoft-authentication-library-for-objc"),
             ],
             path: "ios",
-            exclude: ["RNMSAL.xcodeproj"],
             publicHeadersPath: ".",
             linkerSettings: [
                 .linkedFramework("UIKit"),
