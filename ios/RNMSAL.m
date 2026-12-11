@@ -1,15 +1,40 @@
 #import "RNMSAL.h"
-#import "React/RCTConvert.h"
-#import "React/RCTLog.h"
+#import <React/RCTConvert.h>
 #import <MSAL/MSAL.h>
-
 #import "UIViewController+RNMSALUtils.h"
+
+static MSALPublicClientApplication *application;
+
+static void RNMSALRejectWithError(RCTPromiseRejectBlock reject, NSError *error)
+{
+    reject([NSString stringWithFormat:@"%d", (int)error.code], error.description, error);
+}
+
+static void RNMSALRejectWithException(RCTPromiseRejectBlock reject, NSException *exception)
+{
+    reject(exception.name, exception.reason, nil);
+}
+
+/// Rejects and returns NO when `createPublicClientApplication` has not succeeded yet.
+static BOOL RNMSALRequireApplication(RCTPromiseRejectBlock reject)
+{
+    if (application) {
+        return YES;
+    }
+    reject(@"RNMSAL_NOT_INITIALIZED",
+           @"The MSAL application has not been created. Call createPublicClientApplication first.",
+           nil);
+    return NO;
+}
 
 @implementation RNMSAL
 
 RCT_EXPORT_MODULE()
 
-MSALPublicClientApplication *application;
++ (BOOL)requiresMainQueueSetup
+{
+    return NO;
+}
 
 - (dispatch_queue_t)methodQueue
 {
@@ -34,20 +59,23 @@ RCT_REMAP_METHOD(createPublicClientApplication,
         NSString* redirectUri = [RCTConvert NSString:auth[@"redirectUri"]];
 
         MSALPublicClientApplicationConfig *applicationConfig = [[MSALPublicClientApplicationConfig alloc] initWithClientId:clientId];
+
         if (authority) {
             MSALB2CAuthority *msalAuthority = [[MSALB2CAuthority alloc] initWithURL:[NSURL URLWithString:authority] error:&msalError];
             if (msalError) {
-                @throw(msalError);
+                RNMSALRejectWithError(reject, msalError);
+                return;
             }
             applicationConfig.authority = msalAuthority;
         }
 
         if (knownAuthorities) {
-            NSMutableArray<MSALB2CAuthority*> * msalKnownAuthorities = [NSMutableArray arrayWithCapacity:1];
+            NSMutableArray<MSALB2CAuthority*> * msalKnownAuthorities = [NSMutableArray arrayWithCapacity:knownAuthorities.count];
             for (NSString *authorityString in knownAuthorities) {
                 MSALB2CAuthority *a = [[MSALB2CAuthority alloc] initWithURL:[NSURL URLWithString:authorityString] error:&msalError];
                 if (msalError) {
-                    @throw(msalError);
+                    RNMSALRejectWithError(reject, msalError);
+                    return;
                 }
                 [msalKnownAuthorities addObject:a];
             }
@@ -58,18 +86,17 @@ RCT_REMAP_METHOD(createPublicClientApplication,
             applicationConfig.redirectUri = redirectUri;
         }
 
-        //
-        NSBundle *mainBundle = [NSBundle mainBundle];
-        applicationConfig.cacheConfig.keychainSharingGroup = mainBundle.bundleIdentifier;
-        application = [[MSALPublicClientApplication alloc] initWithConfiguration:applicationConfig error:&msalError];
+        applicationConfig.cacheConfig.keychainSharingGroup = [NSBundle mainBundle].bundleIdentifier;
 
+        application = [[MSALPublicClientApplication alloc] initWithConfiguration:applicationConfig error:&msalError];
         if (msalError) {
-            @throw(msalError);
+            RNMSALRejectWithError(reject, msalError);
+            return;
         }
 
         resolve(nil);
-    } @catch (NSError *error) {
-        reject([[NSString alloc] initWithFormat:@"%d", (int)error.code], error.description, error);
+    } @catch (NSException *exception) {
+        RNMSALRejectWithException(reject, exception);
     }
 }
 
@@ -78,6 +105,9 @@ RCT_REMAP_METHOD(acquireToken,
                  resolver:(RCTPromiseResolveBlock)resolve
                  rejecter:(RCTPromiseRejectBlock)reject)
 {
+    if (!RNMSALRequireApplication(reject)) {
+        return;
+    }
     @try {
         // Required parameters
         NSArray<NSString *> *scopes = [RCTConvert NSStringArray:params[@"scopes"]];
@@ -98,9 +128,7 @@ RCT_REMAP_METHOD(acquireToken,
         MSALWebviewParameters *webParameters = [[MSALWebviewParameters alloc] initWithAuthPresentationViewController:viewController];
         webParameters.webviewType = webviewType;
         webParameters.presentationStyle = presentationStyle;
-        if (@available(iOS 13.0, *)) {
-            webParameters.prefersEphemeralWebBrowserSession = prefersEphemeralWebBrowserSession;
-        }
+        webParameters.prefersEphemeralWebBrowserSession = prefersEphemeralWebBrowserSession;
 
         MSALInteractiveTokenParameters *interactiveParams = [[MSALInteractiveTokenParameters alloc] initWithScopes:scopes webviewParameters:webParameters];
         interactiveParams.promptType = promptType;
@@ -114,15 +142,15 @@ RCT_REMAP_METHOD(acquireToken,
         // Send request
         [application acquireTokenWithParameters:interactiveParams completionBlock:^(MSALResult * _Nullable result, NSError * _Nullable error) {
             if (error) {
-                reject([[NSString alloc] initWithFormat:@"%d", (int)error.code], error.description, error);
+                RNMSALRejectWithError(reject, error);
             } else if (result) {
                 resolve([self MSALResultToDictionary:result withAuthority:authority]);
             } else {
                 resolve(nil);
             }
         }];
-    } @catch (NSError *error) {
-        reject([[NSString alloc] initWithFormat:@"%d", (int)error.code], error.description, error);
+    } @catch (NSException *exception) {
+        RNMSALRejectWithException(reject, exception);
     }
 }
 
@@ -131,6 +159,9 @@ RCT_REMAP_METHOD(acquireTokenSilent,
                  resolver:(RCTPromiseResolveBlock)resolve
                  rejecter:(RCTPromiseRejectBlock)reject)
 {
+    if (!RNMSALRequireApplication(reject)) {
+        return;
+    }
     @try {
         NSError *msalError = nil;
 
@@ -144,12 +175,16 @@ RCT_REMAP_METHOD(acquireTokenSilent,
         BOOL forceRefresh = [RCTConvert BOOL:params[@"forceRefresh"]];
 
         MSALAccount *account = [application accountForIdentifier:accountIdentifier error:&msalError];
-
         if (msalError) {
-            @throw(msalError);
+            RNMSALRejectWithError(reject, msalError);
+            return;
+        }
+        if (!account) {
+            reject(@"RNMSAL_ACCOUNT_NOT_FOUND", @"No account found for the given identifier.", nil);
+            return;
         }
 
-        // Configure interactive token parameters
+        // Configure silent token parameters
         MSALSilentTokenParameters *silentParams = [[MSALSilentTokenParameters alloc] initWithScopes:scopes account:account];
         silentParams.forceRefresh = forceRefresh;
         if (authority) {
@@ -159,15 +194,15 @@ RCT_REMAP_METHOD(acquireTokenSilent,
         // Send request
         [application acquireTokenSilentWithParameters:silentParams completionBlock:^(MSALResult * _Nullable result, NSError * _Nullable error) {
             if (error) {
-                reject([[NSString alloc] initWithFormat:@"%d", (int)error.code], error.description, error);
+                RNMSALRejectWithError(reject, error);
             } else if (result) {
                 resolve([self MSALResultToDictionary:result withAuthority:authority]);
             } else {
                 resolve(nil);
             }
         }];
-    } @catch (NSError *error) {
-        reject([[NSString alloc] initWithFormat:@"%d", (int)error.code], error.description, error);
+    } @catch (NSException *exception) {
+        RNMSALRejectWithException(reject, exception);
     }
 }
 
@@ -175,23 +210,24 @@ RCT_REMAP_METHOD(getAccounts,
                  resolver:(RCTPromiseResolveBlock)resolve
                  rejecter:(RCTPromiseRejectBlock)reject)
 {
+    if (!RNMSALRequireApplication(reject)) {
+        return;
+    }
     @try {
         NSError *msalError = nil;
-        NSArray *_accounts = [application allAccounts:&msalError];
-
+        NSArray<MSALAccount *> *msalAccounts = [application allAccounts:&msalError];
         if (msalError) {
-            @throw msalError;
+            RNMSALRejectWithError(reject, msalError);
+            return;
         }
 
-        NSMutableArray *accounts = [NSMutableArray arrayWithCapacity:1];
-        if (_accounts) {
-            for (MSALAccount *account in _accounts) {
-                [accounts addObject:[self MSALAccountToDictionary:account]];
-            }
+        NSMutableArray *accounts = [NSMutableArray arrayWithCapacity:msalAccounts.count];
+        for (MSALAccount *account in msalAccounts) {
+            [accounts addObject:[self MSALAccountToDictionary:account]];
         }
         resolve(accounts);
-    } @catch (NSError* error) {
-        reject([[NSString alloc] initWithFormat:@"%d", (int)error.code], error.description, error);
+    } @catch (NSException *exception) {
+        RNMSALRejectWithException(reject, exception);
     }
 }
 
@@ -200,51 +236,55 @@ RCT_REMAP_METHOD(getAccount,
                  resolver:(RCTPromiseResolveBlock)resolve
                  rejecter:(RCTPromiseRejectBlock)reject)
 {
+    if (!RNMSALRequireApplication(reject)) {
+        return;
+    }
     @try {
         NSError *msalError = nil;
         MSALAccount *account = [application accountForIdentifier:accountIdentifier error:&msalError];
-
         if (msalError) {
-            @throw msalError;
+            RNMSALRejectWithError(reject, msalError);
+            return;
         }
 
-        if (account) {
-            resolve([self MSALAccountToDictionary:account]);
-        } else {
-            resolve(nil);
-        }
-    } @catch(NSError *error) {
-        reject([[NSString alloc] initWithFormat:@"%d", (int)error.code], error.description, error);
+        resolve(account ? [self MSALAccountToDictionary:account] : nil);
+    } @catch (NSException *exception) {
+        RNMSALRejectWithException(reject, exception);
     }
 }
 
 RCT_REMAP_METHOD(removeAccount,
-                 account:(NSDictionary*)account
+                 accountParams:(NSDictionary*)accountParams
                  resolver:(RCTPromiseResolveBlock)resolve
                  rejecter:(RCTPromiseRejectBlock)reject)
 {
+    if (!RNMSALRequireApplication(reject)) {
+        return;
+    }
     @try {
         NSError *msalError = nil;
 
         // Required parameters
-        NSString *accountIdentifier = [RCTConvert NSString:account[@"identifier"]];
+        NSString *accountIdentifier = [RCTConvert NSString:accountParams[@"identifier"]];
 
         MSALAccount *account = [application accountForIdentifier:accountIdentifier error:&msalError];
-
         if (msalError) {
-            @throw msalError;
+            RNMSALRejectWithError(reject, msalError);
+            return;
+        }
+        if (!account) {
+            reject(@"RNMSAL_ACCOUNT_NOT_FOUND", @"No account found for the given identifier.", nil);
+            return;
         }
 
-        BOOL res = [application removeAccount:account error:&msalError];
-
+        BOOL removed = [application removeAccount:account error:&msalError];
         if (msalError) {
-            @throw msalError;
+            RNMSALRejectWithError(reject, msalError);
+            return;
         }
-
-        resolve(res ? @YES : @NO);
-
-    } @catch(NSError *error) {
-        reject([[NSString alloc] initWithFormat:@"%d", (int)error.code], error.description, error);
+        resolve(@(removed));
+    } @catch (NSException *exception) {
+        RNMSALRejectWithException(reject, exception);
     }
 }
 
@@ -253,6 +293,9 @@ RCT_REMAP_METHOD(signout,
                  resolver:(RCTPromiseResolveBlock)resolve
                  rejecter:(RCTPromiseRejectBlock)reject)
 {
+    if (!RNMSALRequireApplication(reject)) {
+        return;
+    }
     @try {
         NSError *msalError = nil;
 
@@ -266,115 +309,102 @@ RCT_REMAP_METHOD(signout,
         BOOL prefersEphemeralWebBrowserSession = [RCTConvert BOOL:webviewParameters[@"ios_prefersEphemeralWebBrowserSession"]];
 
         MSALAccount *account = [application accountForIdentifier:accountIdentifier error:&msalError];
-
         if (msalError) {
-            @throw msalError;
+            RNMSALRejectWithError(reject, msalError);
+            return;
+        }
+        if (!account) {
+            reject(@"RNMSAL_ACCOUNT_NOT_FOUND", @"No account found for the given identifier.", nil);
+            return;
         }
 
         UIViewController *viewController = [UIViewController currentViewController];
         MSALWebviewParameters *webParameters = [[MSALWebviewParameters alloc] initWithAuthPresentationViewController:viewController];
-        if (@available(iOS 13.0, *)) {
-            webParameters.prefersEphemeralWebBrowserSession = prefersEphemeralWebBrowserSession;
-        }
+        webParameters.prefersEphemeralWebBrowserSession = prefersEphemeralWebBrowserSession;
 
         MSALSignoutParameters *signoutParameters = [[MSALSignoutParameters alloc] initWithWebviewParameters:webParameters];
         signoutParameters.signoutFromBrowser = signoutFromBrowser;
 
         [application signoutWithAccount:account signoutParameters:signoutParameters completionBlock:^(BOOL success, NSError * _Nullable error) {
             if (error) {
-                reject([[NSString alloc] initWithFormat:@"%d", (int)error.code], error.description, error);
+                RNMSALRejectWithError(reject, error);
             } else {
-                resolve(success ? @YES : @NO);
+                resolve(@(success));
             }
         }];
-
-    } @catch(NSError *error) {
-        reject([[NSString alloc] initWithFormat:@"%d", (int)error.code], error.description, error);
+    } @catch (NSException *exception) {
+        RNMSALRejectWithException(reject, exception);
     }
 }
 
 - (NSDictionary*)MSALResultToDictionary:(nonnull MSALResult*)result withAuthority:(NSString*)authority
 {
-    NSMutableDictionary *dict = [NSMutableDictionary dictionaryWithCapacity:1];
+    NSMutableDictionary *account = [[self MSALAccountToDictionary:result.account] mutableCopy];
 
-    [dict setObject:result.accessToken forKey:@"accessToken"];
-    [dict setObject:[NSNumber numberWithDouble:[result.expiresOn timeIntervalSince1970]] forKey:@"expiresOn"];
-    [dict setObject:(result.idToken ?: [NSNull null]) forKey:@"idToken"];
-    [dict setObject:result.scopes forKey:@"scopes"];
-    [dict setObject:(authority ?: application.configuration.authority.url.absoluteString) forKey:@"authority"];
-    [dict setObject:(result.tenantProfile.tenantId ?: [NSNull null]) forKey:@"tenantId"];
-    [dict setObject:[self MSALAccountToDictionary:result.account] forKey:@"account"];
-
-    // Unpack payload from JWT to get email user id when accountClaims is null
-    if (!result.account.accountClaims || result.account.accountClaims == nil || result.account.accountClaims == NULL) {
-        NSLog(@"RNMSAL accountClaims is null, decoding it manually from jwt");
-
-        NSString *jwt = result.accessToken;
-        NSDictionary<NSString *, id> *claimsDict = [self decodeJWTPayload:jwt];
-
-        NSMutableDictionary *account = dict[@"account"];
-        account[@"claims"] = claimsDict;
+    // Unpack the payload from the JWT to get the user id when accountClaims is null
+    if (!result.account.accountClaims) {
+        NSDictionary<NSString *, id> *claims = [self decodeJWTPayload:result.accessToken];
+        if (claims) {
+            account[@"claims"] = claims;
+        }
     }
 
-    return [dict mutableCopy];
+    return @{
+        @"accessToken": result.accessToken,
+        @"expiresOn": @([result.expiresOn timeIntervalSince1970]),
+        @"idToken": result.idToken ?: [NSNull null],
+        @"scopes": result.scopes,
+        @"authority": authority ?: application.configuration.authority.url.absoluteString ?: [NSNull null],
+        @"tenantId": result.tenantProfile.tenantId ?: [NSNull null],
+        @"account": account,
+    };
 }
 
 - (NSDictionary*)MSALAccountToDictionary:(nonnull MSALAccount*)account
 {
-    NSMutableDictionary *dict = [NSMutableDictionary dictionaryWithCapacity:1];
-    [dict setObject:account.identifier forKey:@"identifier"];
-    [dict setObject:(account.username ?: [NSNull null]) forKey:@"username"];
-    [dict setObject:account.environment forKey:@"environment"];
-    [dict setObject:(account.accountClaims ?: [NSNull null]) forKey:@"claims"];
-    [dict setObject:account.homeAccountId.tenantId forKey:@"tenantId"];
-    return [dict mutableCopy];
+    return @{
+        @"identifier": account.identifier ?: [NSNull null],
+        @"username": account.username ?: [NSNull null],
+        @"environment": account.environment ?: [NSNull null],
+        @"claims": account.accountClaims ?: [NSNull null],
+        @"tenantId": account.homeAccountId.tenantId ?: [NSNull null],
+    };
 }
 
 /**
- * Call to decode a Base64 encoded string
+ * Converts a base64url string (RFC 4648 §5, unpadded) to standard padded base64.
  */
-- (NSString *)decodeBase64StringWithPadding:(NSString *)encodedString {
-    NSString *stringTobeEncoded = [encodedString stringByReplacingOccurrencesOfString:@"-" withString:@"+"];
-    stringTobeEncoded = [stringTobeEncoded stringByReplacingOccurrencesOfString:@"_" withString:@"/"];
+- (NSString *)decodeBase64StringWithPadding:(NSString *)encodedString
+{
+    NSString *base64 = [encodedString stringByReplacingOccurrencesOfString:@"-" withString:@"+"];
+    base64 = [base64 stringByReplacingOccurrencesOfString:@"_" withString:@"/"];
 
-    NSInteger paddingCount = encodedString.length % 4;
-    for (NSInteger i = 0; i < paddingCount; i++) {
-        stringTobeEncoded = [stringTobeEncoded stringByAppendingString:@"="];
+    NSUInteger remainder = base64.length % 4;
+    if (remainder > 0) {
+        base64 = [base64 stringByPaddingToLength:base64.length + (4 - remainder) withString:@"=" startingAtIndex:0];
     }
-
-    return stringTobeEncoded;
+    return base64;
 }
 
 /**
- * Util function for decoding the payload pat of JWT access token
+ * Decodes the payload part of a JWT. Returns nil when the token is not a JWT.
+ * The payload contains user claims, so it is never logged.
  */
-- (NSDictionary<NSString *, id> *)decodeJWTPayload:(NSString *)jwt {
+- (NSDictionary<NSString *, id> *)decodeJWTPayload:(NSString *)jwt
+{
     NSArray<NSString *> *parts = [jwt componentsSeparatedByString:@"."];
     if (parts.count != 3) {
-        NSLog(@"%@ %@ called - jwt not valid, parts count: %lu", @(__FILE__), NSStringFromSelector(_cmd), (unsigned long)parts.count);
         return nil;
     }
-    NSString *payload = parts[1];
 
-    // decode payload
-    NSString *payloadString = [self decodeBase64StringWithPadding:payload];
-    NSLog(@"%@ %@ called - payloadString %@", @(__FILE__), NSStringFromSelector(_cmd), payloadString);
-
-    // convert JSON string to dictionary
-    NSData *payloadData = [[NSData alloc] initWithBase64EncodedString:payloadString options:0];
+    NSString *base64 = [self decodeBase64StringWithPadding:parts[1]];
+    NSData *payloadData = [[NSData alloc] initWithBase64EncodedString:base64 options:0];
     if (!payloadData) {
-        NSLog(@"%@ %@ called - unable to convert payload to data", @(__FILE__), NSStringFromSelector(_cmd));
         return nil;
     }
 
-    NSDictionary<NSString *, id> *result = nil;
-    @try {
-        result = [NSJSONSerialization JSONObjectWithData:payloadData options:0 error:nil];
-    } @catch (NSException *exception) {
-        // handle it
-        NSLog(@"%@ %@ called - error serialising JSON string: %@", @(__FILE__), NSStringFromSelector(_cmd), exception);
-    }
-    return result;
+    id json = [NSJSONSerialization JSONObjectWithData:payloadData options:0 error:nil];
+    return [json isKindOfClass:[NSDictionary class]] ? json : nil;
 }
 
 @end

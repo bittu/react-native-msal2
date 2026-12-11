@@ -11,3 +11,6 @@ __tests__
 /example/
 /docs/
 /_assets/
+.DS_Store
+xcuserdata/
+*.xcuserstate
