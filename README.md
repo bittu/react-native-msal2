@@ -416,6 +416,7 @@ const result = await pca.acquireToken({
 - **iOS redirect issues** — Verify your URL scheme in `Info.plist` matches the redirect URI registered in Azure Portal, and that `AppDelegate` handles the MSAL response.
 - **Android signature hash mismatch** — Regenerate your signature hash and ensure it matches the redirect URI in Azure Portal. Debug and release builds use different keystores.
 - **B2C authority not recognized** — Make sure the authority URL follows the pattern `https://<tenant>.b2clogin.com/tfp/<tenant>.onmicrosoft.com/<policy>` and is included in `knownAuthorities`.
+- **Entra External ID (CIAM) authority on Android** — Use `https://<tenant>.ciamlogin.com/<tenant-id>` as the authority (and in `knownAuthorities`). Android classifies `*.ciamlogin.com` hosts as MSAL's CIAM authority type. Custom-domain authorities that do not contain `ciamlogin.com` are not detected as CIAM.
 - **Silent token acquisition fails** — The refresh token may have expired. Fall back to `acquireToken` (interactive) and catch the error from `acquireTokenSilent`.
 
 ## Development

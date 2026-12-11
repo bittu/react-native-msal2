@@ -252,6 +252,7 @@ class RNMSALModule(reactContext: ReactApplicationContext?) :
             }
 
             val aadAuthorityMatcher: Matcher = aadAuthorityPattern.matcher(authorityUrl)
+            val ciamAuthorityMatcher: Matcher = ciamAuthorityPattern.matcher(authorityUrl)
             val b2cAuthorityMatcher: Matcher = b2cAuthorityPattern.matcher(authorityUrl)
 
             if (aadAuthorityMatcher.find()) {
@@ -267,11 +268,17 @@ class RNMSALModule(reactContext: ReactApplicationContext?) :
                 }
                 authorityJsonObj.put("type", AUTHORITY_TYPE_AAD)
                 authorityJsonObj.put("audience", audience)
+            } else if (ciamAuthorityMatcher.find()) {
+                // Microsoft Entra External ID (CIAM): https://<tenant>.ciamlogin.com/<tenantId>
+                // MSAL Android has a dedicated CIAM authority type (since 4.4.0);
+                // labelling it B2C makes upstream reject it for not matching /tfp/<tenant>/<policy>.
+                authorityJsonObj.put("type", AUTHORITY_TYPE_CIAM)
+                authorityJsonObj.put("authority_url", authorityUrl)
             } else if (b2cAuthorityMatcher.find()) {
                 authorityJsonObj.put("type", AUTHORITY_TYPE_B2C)
                 authorityJsonObj.put("authority_url", authorityUrl)
             } else {
-                throw IllegalArgumentException("Authority \"$authorityUrl\" doesn't match AAD regex https://login.microsoftonline.com/([^/]+) or B2C regex https://([^/]+)/tfp/([^/]+)/.+")
+                throw IllegalArgumentException("Authority \"$authorityUrl\" doesn't match AAD regex https://login.microsoftonline.com/([^/]+), CIAM regex https://[^/]+\\.ciamlogin\\.com(/.*)?, or B2C regex https://([^/]+)/tfp/([^/]+)/.+")
             }
 
             authoritiesJsonArr.put(authorityJsonObj)
@@ -613,9 +620,12 @@ class RNMSALModule(reactContext: ReactApplicationContext?) :
         const val NAME = "RNMSAL"
         private const val AUTHORITY_TYPE_B2C = "B2C"
         private const val AUTHORITY_TYPE_AAD = "AAD"
+        private const val AUTHORITY_TYPE_CIAM = "CIAM"
 
         private val aadAuthorityPattern: Pattern =
             Pattern.compile("https://login\\.microsoftonline\\.com/([^/]+)")
+        private val ciamAuthorityPattern: Pattern =
+            Pattern.compile("(?i)^https://[^/]+\\.ciamlogin\\.com(/.*)?$")
         private val b2cAuthorityPattern: Pattern = Pattern.compile("""https://([^/]+)(/\S*)?""")
     }
 }
